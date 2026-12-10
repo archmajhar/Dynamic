@@ -1,0 +1,137 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Create project files
+        run: |
+          mkdir -p app/src/main/java/com/dynamicda/app app/src/main/res/drawable-nodpi
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "DynamicDesign"
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+              namespace 'com.dynamicda.app'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.dynamicda.app'
+                  minSdk 23
+                  targetSdk 35
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="Dynamic Design"
+                  android:icon="@drawable/logo"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/dynamicda/app/MainActivity.java <<'EOF'
+          package com.dynamicda.app;
+
+          import android.app.Activity;
+          import android.content.ActivityNotFoundException;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.FrameLayout;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+              private static final String HOST = "dynamic-da.netlify.app";
+              private static final String HOME = "https://" + HOST + "/";
+              private WebView web;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  FrameLayout root = new FrameLayout(this);
+                  root.setBackgroundColor(0xFF000000);
+                  root.setOnApplyWindowInsetsListener((v, i) -> {
+                      v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(),
+                              i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
+                      return i.consumeSystemWindowInsets();
+                  });
+                  web = new WebView(this);
+                  root.addView(web);
+                  setContentView(root);
+
+                  web.getSettings().setJavaScriptEnabled(true);
+                  web.getSettings().setDomStorageEnabled(true);
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                          Uri url = req.getUrl();
+                          if (HOST.equals(url.getHost())) return false;
+                          try {
+                              startActivity(new Intent(Intent.ACTION_VIEW, url));
+                          } catch (ActivityNotFoundException e) {
+                              Toast.makeText(MainActivity.this, "No app found to open this link", Toast.LENGTH_SHORT).show();
+                          }
+                          return true;
+                      }
+
+                      @Override
+                      public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
+                          if (!req.isForMainFrame()) return;
+                          String page = "<meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
+                                  + "<body style='text-align:center;padding-top:40%;font-family:sans-serif'>"
+                                  + "<h3>ইন্টারনেট সংযোগ নেই</h3><a href='" + HOME + "'>আবার চেষ্টা করুন</a></body>";
+                          view.loadDataWithBaseURL(null, page, "text/html", "utf-8", null);
+                      }
+                  });
+                  web.loadUrl(HOME);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web.canGoBack()) web.goBack();
+                  else super.onBackPressed();
+              }
+          }
+          EOF
+
+          curl -fL https://dynamic-da.netlify.app/logo.png -o app/src/main/res/drawable-nodpi/logo.png
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DynamicDesign-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
